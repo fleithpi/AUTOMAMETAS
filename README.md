@@ -1,110 +1,99 @@
-AutomaMetas — Auditoria Automatizada de Metas Assistenciais (CAF)
+# AutomaMetas
 
-O AutomaMetas é uma ferramenta CLI desenvolvida em Python para automatizar a conferência e auditoria mensal das metas quantitativas do Contrato de Gestão do Município de Garopaba/SC junto ao Instituto Maria Schmitt (IMAS), apoiando os trabalhos da Comissão de Avaliação e Fiscalização (CAF).
+Ferramenta de auditoria automatizada para extração, triagem e consolidação de indicadores assistenciais em arquivos PDF, projetada para apoiar a fiscalização de contratos de gestão em saúde.
 
-O sistema realiza a leitura inteligente dos PDFs da prestação de contas (Boletim Consolidado, Ofícios de Oferta e relatórios extraídos dos sistemas CELK Saúde e Bitlab), cruza os dados informados com os comprovantes originais e gera uma planilha Excel consolidada pronta para emissão do parecer técnico.
+## Visão Geral
 
-Escopo de Auditoria (Metas Contratuais)
+O **AutomaMetas** processa lotes de relatórios mensais de produção médica, ofícios de oferta de vagas e comprovantes de faturamento, cruzando os dados extraídos por meio de inteligência artificial estruturada e gerando uma planilha Excel consolidada pronta para análise.
 
-O pipeline audita as metas assistenciais mensais estabelecidas no instrumento contratual:
+## Principais Funcionalidades
 
-Atendimentos de Urgência e Emergência: Extraído do sistema CELK Saúde (UPA), filtrando estritamente o atendimento clínico geral de urgência e emergência e desconsiderando registros de classificação de risco.
+- **Processamento Paralelo Controlado:** Leitura simultânea de múltiplos arquivos PDF utilizando execução assíncrona com controle de concorrência e retentativas automáticas em caso de oscilação de rede.
+- **Deduplicação Binária Local:** Cálculo de assinatura criptográfica antes do envio para a nuvem, evitando o reprocessamento de cópias idênticas espalhadas em subpastas.
+- **Proteção de Dados e Privacidade (LGPD):**
+  - Triagem local prévia que identifica e descarta listagens nominais extensas de pacientes e relatórios fora do escopo antes mesmo de saírem da máquina local.
+  - Exclusão imediata e garantida dos arquivos temporários nos servidores remotos logo após a leitura.
+- **Gestão Segura de Credenciais:** Suporte nativo ao cofre de credenciais criptografado do sistema operacional (Windows Credential Manager / Linux SecretService), com alternativa via variáveis de ambiente isoladas.
+- **Saída Estruturada em Excel:** Geração automática de pasta de trabalho contendo resumo executivo por indicador, cruzamento entre oferta e produção realizada e trilha de auditoria por arquivo processado.
 
-Exames Laboratoriais: Consolidado a partir da capa mestre unificada do sistema Bitlab (Comprovação Laboratorial), com validação cruzada contra o arquivo analítico BPA (SIGTAP) e extração de absenteísmo via CELK Saúde nos pontos de coleta do Campo D'una e do Centro Histórico.
+## Escopo de Indicadores Auditados
 
-Ultrassonografia: Soma das agendas eletivas regulares e autorizações extras da Policlínica Municipal no CELK Saúde.
+O motor de extração classifica e separa automaticamente os documentos pertinentes aos seguintes grupos assistenciais:
 
-Eletrocardiograma (ECG): Soma das agendas eletivas da Policlínica Municipal com os atendimentos de emergência realizados na UPA.
+- **Atendimentos de Urgência e Emergência:** Clínica médica geral em pronto atendimento (excluindo registros apenas de classificação de risco).
+- **Exames Laboratoriais:** Produção faturada, requisições e oferta disponibilizada.
+- **Ultrassonografia:** Agendas regulares e autorizações complementares.
+- **Eletrocardiograma:** Atendimentos ambulatoriais eletivos e de emergência.
+- **Pequenas Cirurgias:** Procedimentos ambulatoriais realizados.
 
-Pequenas Cirurgias: Extraído do Resumo de Agendamentos da Policlínica Municipal no CELK Saúde.
+Documentos referentes a exames de imagem fora deste escopo (como radiologia convencional e sistemas PACS) são filtrados localmente e ignorados.
 
-Regras de Negócio e Prevenção de Dupla Contagem
+## Estrutura do Projeto
 
-Para evitar distorções comuns em prestações de contas hospitalares, o motor de consolidação (src/consolidador.py) aplica as seguintes travas:
-
-Deduplicação por Hash Criptográfico: Como o mesmo ofício de disponibilização de agendas (OFICIO_ELETIVAS) costuma ser replicado dentro de múltiplas subpastas, o sistema calcula o hash binário de cada PDF localmente e processa apenas uma única instância.
-
-Hierarquia Laboratorial (Sem Soma Indevida):
-
-A Comprovação Laboratorial (Bitlab) atua como fonte mestre unificada.
-
-O arquivo BPA é validado à parte para conferência financeira e detalhamento por procedimento SIGTAP, sem ser somado ao total geral.
-
-Os relatórios do CELK Saúde dos pontos de coleta alimentam os indicadores de absenteísmo e permitem deduzir os pacientes oriundos da urgência.
-
-Filtro de Escopo e Arquivos Extensos: Documentos fora do escopo das metas avaliadas (como relatórios de Radiologia / Optix PACS) e listagens nominais extensas de pacientes cobertas pela capa mestre são identificados localmente via pypdf e ignorados antes de qualquer chamada externa.
-
-Segurança, LGPD e Boas Práticas
-
-Proteção de Dados Sensíveis (LGPD): Listagens nominais de pacientes são bloqueadas na triagem local e nunca são enviadas para APIs externas. Os arquivos enviados via Google GenAI File API são excluídos imediatamente dos servidores após a extração (garantido via bloco finally).
-
-Gestão Segura de Credenciais: A chave de API não fica armazenada no código-fonte. O módulo src/config.py prioriza o cofre criptografado do sistema operacional (Windows Credential Manager / Linux SecretService via keyring), com fallback seguro via pydantic-settings (SecretStr) em arquivo .env.
-
-Processamento Paralelo e Resiliente: Utiliza asyncio com controle de concorrência (asyncio.Semaphore) e retentativas com backoff exponencial (tenacity), processando um lote mensal completo em poucos segundos.
-
-Estrutura do Projeto
-
+```text
 automametas/
-├── entradas/              # Pasta de entrada (aceita subpastas organizadas por meta)
-├── saidas/                # Planilhas Excel (.xlsx) geradas pela auditoria
+├── entradas/           # Pasta onde os PDFs mensais devem ser colocados
+├── saidas/             # Pasta onde as planilhas consolidadas são geradas
 ├── src/
-│   ├── __init__.py
-│   ├── config.py          # Gestão segura de API Key (keyring + pydantic-settings)
-│   ├── schema.py          # Modelos Pydantic para Structured Outputs
-│   ├── extrator.py        # Triagem local (hash/pypdf) e extração assíncrona Gemini
-│   └── consolidador.py    # Regras de negócio, batimento e exportação Excel
-├── main.py                # Orquestrador CLI
-├── requirements.txt       # Dependências do projeto
-├── .gitignore             # Proteção contra commit de .env, entradas e saídas
-└── README.md
+│   ├── config.py       # Carregamento seguro da chave de API e parâmetros
+│   ├── schema.py       # Modelos de validação estruturada dos dados extraídos
+│   ├── extrator.py     # Triagem local LGPD, deduplicação e chamadas assíncronas
+│   └── consolidador.py # Cruzamento de regras e geração do arquivo Excel
+├── main.py             # Ponto de entrada e orquestrador da execução
+├── requirements.txt    # Dependências do projeto
+└── .gitignore          # Proteção contra envio de dados sensíveis e credenciais
+```
 
-Instalação e Configuração
+## Requisitos e Instalação
 
-Pré-requisitos
+Certifique-se de ter o Python instalado em seu ambiente.
 
-Interpretador Python atualizado (versão moderna compatível com tipagem nativa e asyncio).
+Clone o repositório e instale as dependências:
 
-Uma chave de API válida do Google Gemini.
-
-Instalação das Dependências
-
+```bash
+git clone [https://github.com/seu-usuario/automametas.git](https://github.com/seu-usuario/automametas.git)
+cd automametas
 python -m venv .venv
+```
 
-# Windows (PowerShell)
-.venv\Scripts\Activate.ps1
+Ative o ambiente virtual:
 
-# Linux / macOS
-source .venv/bin/activate
+- **Windows:**
+  ```bash
+  .venv\Scripts\activate
+  ```
+- **Linux / macOS:**
+  ```bash
+  source .venv/bin/activate
+  ```
 
+Instale os pacotes necessários:
+
+```bash
 pip install -r requirements.txt
+```
 
-Configuração da API Key (Recomendado: Cofre do Sistema)
+## Configuração da Chave de API
 
-Armazene sua chave no cofre nativo do sistema operacional executando o comando abaixo uma única vez:
+Para evitar exposição de segredos em código-fonte ou arquivos de texto, recomenda-se armazenar a chave diretamente no cofre nativo do sistema operacional:
 
-python -c "import keyring; keyring.set_password('automametas', 'gemini_api_key', 'SUA_CHAVE_API_AQUI')"
+```bash
+python -c "import keyring; keyring.set_password('automametas', 'gemini_api_key', 'SUA_CHAVE_AQUI')"
+```
 
-(Opcional) Caso prefira utilizar arquivo .env local (certifique-se de que .env conste no .gitignore):
+Alternativamente, você pode definir a variável `GEMINI_API_KEY` em um arquivo `.env` na raiz do projeto (certifique-se de mantê-lo listado no `.gitignore`).
 
-GEMINI_API_KEY="SUA_CHAVE_API_AQUI"
-GEMINI_MODEL="gemini-flash-latest"
+## Como Usar
 
-Como Executar
+1. Coloque os relatórios PDF do período desejado dentro da pasta `entradas/` (subpastas são varridas automaticamente).
+2. Execute o orquestrador principal:
+   ```bash
+   python main.py
+   ```
+3. Acompanhe o log de triagem e leitura no terminal.
+4. Ao finalizar, abra a planilha gerada dentro da pasta `saidas/`.
 
-Coloque os arquivos PDF da prestação de contas do mês (incluindo o Boletim Consolidado, Ofícios e subpastas dos sistemas CELK e Bitlab) dentro da pasta entradas/.
+## Boas Práticas de Segurança
 
-Execute o script principal:
-
-python main.py
-
-Ao término da execução, abra a planilha consolidada gerada automaticamente na pasta saidas/.
-
-Abas Geradas na Planilha Excel
-
-Auditoria_Metas: Quadro comparativo entre Previsto, Ofertado (Boletim e Ofício), Realizado (Boletim), Total Comprovado (Anexos), Diferença, Percentual de Atingimento, Faltas e Status de Auditoria.
-
-Arquivos_Lidos: Trilha de auditoria listando cada PDF processado, seu papel documental e o quantitativo extraído.
-
-Detalhamento_BPA: Abertura por procedimento SIGTAP, quantidade e valor financeiro dos exames laboratoriais.
-
-Justificativas_IMAS: Compilação das justificativas técnicas apresentadas no boletim para metas abaixo do esperado.
+- Nunca adicione arquivos das pastas `entradas/` ou `saidas/` ao controle de versão, pois contêm documentos administrativos e dados institucionais.
+- Mantenha o arquivo `.env` fora do repositório remoto.
